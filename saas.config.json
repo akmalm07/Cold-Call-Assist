@@ -1,0 +1,12 @@
+{
+  "projectName": "cold-call-assist",
+  "backend": "go",
+  "frontend": "react",
+  "database": "neon",
+  "storage": "gcs",
+  "email": "twilio",
+  "billing": true,
+  "organizations": true,
+  "docker": true,
+  "install": false
+}

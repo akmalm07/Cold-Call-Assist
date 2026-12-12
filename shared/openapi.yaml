@@ -1,0 +1,183 @@
+openapi: 3.1.0
+info:
+  title: Cold Call Assist API
+  version: 1.0.0
+  description: Accounts, outbound calls, conversation records, and follow-up texts.
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      operationId: health
+      responses: { '200': { description: Healthy, content: { application/json: { schema: { $ref: '#/components/schemas/Health' } } } } }
+  /auth/register:
+    post:
+      operationId: register
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RegisterInput' } } } }
+      responses: { '201': { $ref: '#/components/responses/Authenticated' }, '400': { $ref: '#/components/responses/BadRequest' }, '403': { $ref: '#/components/responses/Forbidden' }, '409': { $ref: '#/components/responses/Conflict' } }
+  /auth/login:
+    post:
+      operationId: login
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/LoginInput' } } } }
+      responses: { '200': { $ref: '#/components/responses/Authenticated' }, '401': { $ref: '#/components/responses/Unauthorized' } }
+  /auth/logout:
+    post:
+      operationId: logout
+      responses: { '204': { description: Logged out } }
+  /users/me:
+    get:
+      operationId: currentUser
+      security: [{ sessionCookie: [] }]
+      responses: { '200': { description: Current user, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }, '401': { $ref: '#/components/responses/Unauthorized' } }
+    delete:
+      operationId: deleteAccount
+      security: [{ sessionCookie: [] }]
+      responses: { '204': { description: Account deleted }, '401': { $ref: '#/components/responses/Unauthorized' } }
+  /calling:
+    get:
+      operationId: callingStatus
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: Enabled features and outbound caller ID
+          content:
+            application/json:
+              schema: { type: object, properties: { voice: { type: boolean }, sms: { type: boolean }, ai: { type: boolean }, number: { type: string } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /calls:
+    get:
+      operationId: listCalls
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200': { description: Workspace calls ordered newest first, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Call' } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      operationId: createCall
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [number], properties: { number: { type: string, example: '+14155550136' }, name: { type: string }, objective: { type: string } } }
+      responses:
+        '201':
+          description: Reserved call and temporary browser credential
+          content:
+            application/json:
+              schema: { type: object, required: [call, token, from], properties: { call: { $ref: '#/components/schemas/Call' }, token: { type: string }, from: { type: string } } }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { description: Live calling unavailable }
+  /calls/{id}:
+    parameters: [{ $ref: '#/components/parameters/CallID' }]
+    get:
+      operationId: getCall
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: Call details with transcript and messages
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [call, transcript, messages]
+                properties:
+                  call: { $ref: '#/components/schemas/Call' }
+                  transcript: { type: array, items: { $ref: '#/components/schemas/Segment' } }
+                  messages: { type: array, items: { $ref: '#/components/schemas/FollowUp' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /calls/{id}/capture:
+    parameters: [{ $ref: '#/components/parameters/CallID' }]
+    post:
+      operationId: setCapture
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [enabled], properties: { enabled: { type: boolean }, confirmed: { type: boolean, description: Required when starting recording and transcription } } }
+      responses: { '204': { description: Capture changed }, '400': { $ref: '#/components/responses/BadRequest' }, '409': { $ref: '#/components/responses/Conflict' } }
+  /calls/{id}/end:
+    parameters: [{ $ref: '#/components/parameters/CallID' }]
+    post:
+      operationId: endCall
+      security: [{ sessionCookie: [] }]
+      responses: { '204': { description: Call ended }, '502': { description: Telnyx could not confirm hangup } }
+  /calls/{id}/review:
+    parameters: [{ $ref: '#/components/parameters/CallID' }]
+    post:
+      operationId: saveReview
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [outcome, notes], properties: { outcome: { type: string, enum: ['', Qualified, Callback, Not interested, No answer, Voicemail, Other] }, notes: { type: string } } }
+      responses: { '204': { description: Review saved }, '404': { $ref: '#/components/responses/NotFound' } }
+  /calls/{id}/sms:
+    parameters: [{ $ref: '#/components/parameters/CallID' }]
+    post:
+      operationId: sendFollowUp
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [id, text, confirmed], properties: { id: { type: string, format: uuid }, text: { type: string, maxLength: 1600 }, confirmed: { const: true } } }
+      responses:
+        '200': { description: Previously submitted message, content: { application/json: { schema: { $ref: '#/components/schemas/FollowUp' } } } }
+        '201': { description: Message accepted by Telnyx, content: { application/json: { schema: { $ref: '#/components/schemas/FollowUp' } } } }
+  /calls/{id}/recording:
+    parameters: [{ $ref: '#/components/parameters/CallID' }]
+    get:
+      operationId: playRecording
+      security: [{ sessionCookie: [] }]
+      responses: { '307': { description: Temporary redirect to a Telnyx recording URL }, '404': { $ref: '#/components/responses/NotFound' } }
+  /telnyx/webhook:
+    post:
+      operationId: receiveTelnyxEvent
+      parameters:
+        - { name: telnyx-timestamp, in: header, required: true, schema: { type: string } }
+        - { name: telnyx-signature-ed25519, in: header, required: true, schema: { type: string } }
+      responses: { '204': { description: Event accepted }, '401': { description: Invalid webhook signature }, '503': { description: Event can be retried } }
+components:
+  parameters:
+    CallID: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+  securitySchemes:
+    sessionCookie: { type: apiKey, in: cookie, name: session }
+  responses:
+    BadRequest: { description: Invalid request, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Unauthorized: { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Forbidden: { description: Insufficient role, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Conflict: { description: Conflict, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    NotFound: { description: Resource not found, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  schemas:
+    Health: { type: object, required: [status], properties: { status: { type: string, enum: [ok] } } }
+    Error: { type: object, required: [error, code], properties: { error: { type: string }, code: { type: string } } }
+    RegisterInput: { type: object, required: [email, password], properties: { email: { type: string, format: email }, password: { type: string, minLength: 12 }, name: { type: string }, inviteCode: { type: string } } }
+    LoginInput: { type: object, required: [email, password], properties: { email: { type: string, format: email }, password: { type: string } } }
+    User: { type: object, required: [id, email, name], properties: { id: { type: string }, email: { type: string, format: email }, name: { type: string } } }
+    Authenticated: { type: object, required: [user], properties: { user: { $ref: '#/components/schemas/User' } } }
+    Call:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        number: { type: string }
+        objective: { type: string }
+        status: { type: string, enum: [dialing, connected, ended, failed] }
+        capture: { type: string, enum: ['off', starting, recording, stopped, error] }
+        outcome: { type: string }
+        notes: { type: string }
+        suggestion: { type: string }
+        suggestionSource: { type: string }
+        suggestionBy: { type: string }
+        recap: { type: string }
+        nextStep: { type: string }
+        issue: { type: string }
+        createdAt: { type: string, format: date-time }
+        connectedAt: { type: string, format: date-time }
+        endedAt: { type: string, format: date-time }
+        consentAt: { type: string, format: date-time }
+        hasRecording: { type: boolean }
+    Segment: { type: object, properties: { id: { type: string }, speaker: { type: string }, text: { type: string }, heardAt: { type: string, format: date-time } } }
+    FollowUp: { type: object, properties: { id: { type: string, format: uuid }, text: { type: string }, status: { type: string }, createdAt: { type: string, format: date-time } } }
